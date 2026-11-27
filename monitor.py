@@ -11,7 +11,7 @@ import urllib.parse
 import urllib.request
 
 STATE = pathlib.Path('seen.json')
-API = 'https://cssdeals.com/api/index/index'
+API = 'https://cssdeals.com/api/product?fields=1&orderBy=id&isAsc=false&pageSize=100&page='
 
 
 def request(url, payload=None):
@@ -113,17 +113,32 @@ def notify(product):
 
 
 def main():
-    records = request(API)['data']['newProducts']
-    if not isinstance(records, list) or not records or any(not p.get('id') for p in records):
-        raise RuntimeError('A lista de novidades está vazia ou inválida.')
-    products = {str(product['id']): product for product in records}
-    if not STATE.exists():
-        save(set(products))
-        print(f'Base inicial: {len(products)} produtos da lista de novidades.')
-        return
-
-    known = set(json.loads(STATE.read_text(encoding='utf-8')))
-    pending = products.keys() - known
+    known = set(json.loads(STATE.read_text(encoding='utf-8'))) if STATE.exists() else set()
+    cursor = next((int(x.split(':', 1)[1]) for x in known if x.startswith('catalog:')), None)
+    pending = set()
+    newest = None
+    previous = None
+    for page in range(1, 101):
+        data = request(API + str(page))['data']
+        ids = [int(product['id']) for product in data['records']]
+        if not ids or any(a <= b for a, b in zip(ids, ids[1:])):
+            raise RuntimeError('O catálogo não retornou IDs em ordem decrescente.')
+        if previous is not None and ids[0] >= previous:
+            raise RuntimeError('A paginação do catálogo mudou durante a consulta.')
+        previous = ids[-1]
+        if newest is None:
+            newest = ids[0]
+        if cursor is None:
+            known.add(f'catalog:{newest}')
+            save(known)
+            print(f'Referência inicial do catálogo: {newest}.')
+            return
+        pending.update(str(identifier) for identifier in ids if identifier > cursor)
+        if ids[-1] <= cursor or len(ids) < 100:
+            break
+    else:
+        raise RuntimeError('Limite de páginas atingido antes da referência.')
+    pending -= known
     sent = 0
     for identifier in sorted(pending, key=int):
         detail = request('https://cssdeals.com/api/product/' + urllib.parse.quote(identifier))
@@ -143,6 +158,9 @@ def main():
         save(known)
         sent += 1
         time.sleep(1)
+    known.discard(f'catalog:{cursor}')
+    known.add(f'catalog:{max(cursor, newest)}')
+    save(known)
     print(f'{sent} produtos novos disponíveis enviados.')
 
 
