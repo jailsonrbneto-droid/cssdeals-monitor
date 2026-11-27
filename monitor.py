@@ -1,0 +1,71 @@
+import html
+import json
+import os
+import pathlib
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+STATE = pathlib.Path('seen.json')
+API = 'https://cssdeals.com/api/index/index'
+
+
+def request(url, payload=None):
+    headers = {'User-Agent': 'Mozilla/5.0 CSSDealsMonitor/1.0'}
+    if payload is not None:
+        headers['Content-Type'] = 'application/json'
+    for attempt in range(5):
+        try:
+            req = urllib.request.Request(url, data=payload, headers=headers)
+            with urllib.request.urlopen(req, timeout=30) as response:
+                return json.load(response)
+        except (urllib.error.URLError, TimeoutError):
+            if attempt == 4:
+                raise
+            time.sleep(5 * (2 ** attempt))
+
+
+def save(known):
+    temporary = STATE.with_suffix('.tmp')
+    temporary.write_text(json.dumps(sorted(known)), encoding='utf-8')
+    temporary.replace(STATE)
+
+
+def notify(product):
+    sku = (product.get('skus') or [{}])[0]
+    identifier = str(product['id'])
+    embed = {
+        'title': html.unescape(product.get('title') or 'Produto sem nome')[:256],
+        'url': 'https://cssdeals.com/product-detail.html?itemid=' + urllib.parse.quote(identifier),
+        'color': 5814783,
+        'fields': [{'name': 'Preço', 'value': '¥' + str(sku.get('price', 'indisponível')), 'inline': True}],
+    }
+    if (sku.get('image') or '').startswith('https://'):
+        embed['image'] = {'url': sku['image']}
+    payload = json.dumps({'content': '🆕 Novo produto na CSSDeals!', 'embeds': [embed]}).encode('utf-8')
+    request(os.environ['DISCORD_WEBHOOK'] + '?wait=true', payload)
+
+
+def main():
+    records = request(API)['data']['newProducts']
+    if not isinstance(records, list) or not records or any(not p.get('id') for p in records):
+        raise RuntimeError('A lista de novidades está vazia ou inválida.')
+    products = {str(product['id']): product for product in records}
+    if not STATE.exists():
+        save(set(products))
+        print(f'Base inicial: {len(products)} produtos da lista de novidades.')
+        return
+
+    known = set(json.loads(STATE.read_text(encoding='utf-8')))
+    pending = products.keys() - known
+    for identifier in sorted(pending, key=int):
+        notify(products[identifier])
+        known.add(identifier)
+        save(known)
+        time.sleep(1)
+    print(f'{len(pending)} produtos novos enviados.')
+
+
+if __name__ == '__main__':
+    main()
