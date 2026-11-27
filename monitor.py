@@ -1,3 +1,4 @@
+import decimal
 import html
 import json
 import os
@@ -63,13 +64,43 @@ def notify(product):
         'color': 5814783,
         'fields': [{'name': 'Preço', 'value': '¥' + str(sku.get('price', 'indisponível')), 'inline': True}],
     }
-    content = '🆕 Novo produto na CSSDeals!'
+    title = embed['title'].casefold()
+    category = product.get('category') or {}
+    label = title + ' ' + str(category.get('name') or '').casefold()
+    electronic = re.search(
+        r'\b(keyboard|teclado|mouse|headphones?|earbuds?|smartwatch|tablet|monitor|'
+        r'webcam|console|laptop|gamepad|controller|speaker|camera|electronics?)\b'
+        r'|键盘|鼠标|耳机|显示器|游戏手柄|电子产品', label
+    )
+    accessory = re.search(
+        r'\b(case|cover|protector|keycaps?|sticker|cable|lanyard|socks?|'
+        r'capinha|capa|adesivo|cabo|meias?)\b|保护壳|贴纸|数据线|袜子|键帽', title
+    )
+    alerts = []
     if matches:
         sizes = ' e '.join(size for size in ('L', '44') if size in matches)
-        content = f'🚨 **TAMANHO {sizes} DISPONÍVEL** 🚨'
+        alerts.append(f'🚨 **TAMANHO {sizes} DISPONÍVEL**')
         embed['color'] = 15158332
         embed['fields'][0]['name'] = 'Preço da variante destacada'
         embed['fields'].append({'name': 'Tamanhos em destaque', 'value': sizes, 'inline': True})
+    if electronic and not accessory:
+        alerts.append('⚡ **ELETRÔNICO DISPONÍVEL**')
+        if not matches:
+            embed['color'] = 3447003
+    if not accessory:
+        prices = []
+        for variant in skus:
+            try:
+                price = decimal.Decimal(str(variant.get('price')))
+            except decimal.InvalidOperation:
+                continue
+            if price.is_finite() and 0 < price < 50:
+                prices.append(price)
+        if prices:
+            alerts.append(f'💸 **ACHADO ABAIXO DE ¥50 — a partir de ¥{min(prices):g}**')
+            if len(alerts) == 1:
+                embed['color'] = 15844367
+    content = '\n'.join(alerts) or '🆕 Novo produto na CSSDeals!'
     photos = gallery(product)[:10]
     embed['image'] = {'url': photos[0]}
     embeds = [embed] + [{'url': embed['url'], 'image': {'url': photo}} for photo in photos[1:]]
