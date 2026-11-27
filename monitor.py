@@ -32,6 +32,19 @@ def save(known):
     temporary.replace(STATE)
 
 
+def gallery(product):
+    urls = {}
+    for entry in product.get('images') or []:
+        url = (entry.get('url') or '').strip()
+        parts = urllib.parse.urlsplit(url)
+        path = parts.path.lower()
+        if (parts.scheme == 'https' and parts.hostname
+                and '/skin/img/product/' not in path
+                and 'placeholder' not in path and '800x900' not in path):
+            urls.setdefault((parts.hostname, parts.path), url)
+    return list(urls.values())
+
+
 def notify(product):
     sku = (product.get('skus') or [{}])[0]
     identifier = str(product['id'])
@@ -41,9 +54,14 @@ def notify(product):
         'color': 5814783,
         'fields': [{'name': 'Preço', 'value': '¥' + str(sku.get('price', 'indisponível')), 'inline': True}],
     }
-    if (sku.get('image') or '').startswith('https://'):
-        embed['image'] = {'url': sku['image']}
-    payload = json.dumps({'content': '🆕 Novo produto na CSSDeals!', 'embeds': [embed]}).encode('utf-8')
+    photos = gallery(product)[:10]
+    embed['image'] = {'url': photos[0]}
+    embeds = [embed] + [{'url': embed['url'], 'image': {'url': photo}} for photo in photos[1:]]
+    payload = json.dumps({
+        'content': '🆕 Novo produto na CSSDeals!',
+        'embeds': embeds,
+        'allowed_mentions': {'parse': []},
+    }).encode('utf-8')
     request(os.environ['DISCORD_WEBHOOK'] + '?wait=true', payload)
 
 
@@ -71,7 +89,7 @@ def main():
             sku for sku in (product.get('skus') or [])
             if str(sku.get('quantity')).isdigit() and int(sku['quantity']) > 0
         ]
-        if not available:
+        if not available or not gallery(product):
             continue
         notify({**product, 'skus': available})
         known.add(identifier)
@@ -83,3 +101,4 @@ def main():
 
 if __name__ == '__main__':
     main()
+
