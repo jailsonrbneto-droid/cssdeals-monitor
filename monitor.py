@@ -59,12 +59,26 @@ def main():
 
     known = set(json.loads(STATE.read_text(encoding='utf-8')))
     pending = products.keys() - known
+    sent = 0
     for identifier in sorted(pending, key=int):
-        notify(products[identifier])
+        detail = request('https://cssdeals.com/api/product/' + urllib.parse.quote(identifier))
+        if str(detail.get('code')) == '404':
+            continue
+        product = detail.get('data')
+        if str(detail.get('code')) != '0' or not isinstance(product, dict):
+            raise RuntimeError('Não foi possível confirmar os detalhes do produto.')
+        available = [
+            sku for sku in (product.get('skus') or [])
+            if str(sku.get('quantity')).isdigit() and int(sku['quantity']) > 0
+        ]
+        if not available:
+            continue
+        notify({**product, 'skus': available})
         known.add(identifier)
         save(known)
+        sent += 1
         time.sleep(1)
-    print(f'{len(pending)} produtos novos enviados.')
+    print(f'{sent} produtos novos disponíveis enviados.')
 
 
 if __name__ == '__main__':
