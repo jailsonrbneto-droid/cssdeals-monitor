@@ -2,6 +2,8 @@ import html
 import json
 import os
 import pathlib
+import re
+import unicodedata
 import time
 import urllib.error
 import urllib.parse
@@ -46,7 +48,14 @@ def gallery(product):
 
 
 def notify(product):
-    sku = (product.get('skus') or [{}])[0]
+    skus = product.get('skus') or [{}]
+    matches = {}
+    for variant in skus:
+        size = unicodedata.normalize('NFKC', str(variant.get('size') or '')).strip().upper()
+        match = re.fullmatch(r'(?:EU\s*)?(44)(?:\.0+)?(?:\s*码)?|(L)(?:\s*码)?', size)
+        if match:
+            matches.setdefault(match[1] or match[2], variant)
+    sku = next(iter(matches.values())) if matches else skus[0]
     identifier = str(product['id'])
     embed = {
         'title': html.unescape(product.get('title') or 'Produto sem nome')[:256],
@@ -54,11 +63,18 @@ def notify(product):
         'color': 5814783,
         'fields': [{'name': 'Preço', 'value': '¥' + str(sku.get('price', 'indisponível')), 'inline': True}],
     }
+    content = '🆕 Novo produto na CSSDeals!'
+    if matches:
+        sizes = ' e '.join(size for size in ('L', '44') if size in matches)
+        content = f'🚨 **TAMANHO {sizes} DISPONÍVEL** 🚨'
+        embed['color'] = 15158332
+        embed['fields'][0]['name'] = 'Preço da variante destacada'
+        embed['fields'].append({'name': 'Tamanhos em destaque', 'value': sizes, 'inline': True})
     photos = gallery(product)[:10]
     embed['image'] = {'url': photos[0]}
     embeds = [embed] + [{'url': embed['url'], 'image': {'url': photo}} for photo in photos[1:]]
     payload = json.dumps({
-        'content': '🆕 Novo produto na CSSDeals!',
+        'content': content,
         'embeds': embeds,
         'allowed_mentions': {'parse': []},
     }).encode('utf-8')
